@@ -237,15 +237,11 @@ async function scan(input){
   $('scanStatus').textContent='جارٍ تصغير الصورة وضغطها قبل القراءة…';
   img=await compressImageForOcr(original);
   const pv=$('preview');
-  pv.src=img instanceof ImageBitmap?await new Promise(resolve=>{
-    const canvas=document.createElement('canvas');canvas.width=img.width;canvas.height=img.height;
-    canvas.getContext('2d').drawImage(img,0,0);canvas.toBlob(blob=>resolve(URL.createObjectURL(blob)),'image/jpeg',0.78);
-  }):'';
-  if(!pv.src){
-    const previewCanvas=document.createElement('canvas');previewCanvas.width=img.width||img.naturalWidth;previewCanvas.height=img.height||img.naturalHeight;
-    previewCanvas.getContext('2d').drawImage(img,0,0);
-    pv.src=previewCanvas.toDataURL('image/jpeg',0.78);
-  }
+  const previewCanvas=document.createElement('canvas');
+  previewCanvas.width=img.width||img.naturalWidth;
+  previewCanvas.height=img.height||img.naturalHeight;
+  previewCanvas.getContext('2d').drawImage(img,0,0);
+  pv.src=previewCanvas.toDataURL('image/jpeg',0.78);
   pv.style.display='block';
   $('scanStatus').textContent='✅ تم ضغط الصورة. جارٍ تنفيذ القراءة الأولى…';
   let found=[],allText='';
