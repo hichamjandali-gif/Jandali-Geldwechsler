@@ -118,7 +118,7 @@ function detectDenom(text){
  if(!m)return null;
  const count={};m.forEach(x=>count[x]=(count[x]||0)+1);
  return Object.entries(count).sort((a,b)=>b[1]-a[1])[0][0]}
-async function ocrVariant(img,cropRight,scale){
+async function ocrVariant(img,cropRight=false,scale=1){
  const sx=cropRight?img.width*0.35:0, sw=img.width-sx;
  let w=Math.round(sw*scale),h=Math.round(img.height*scale);
  const MAX=2200;
@@ -193,9 +193,37 @@ async function loadImageFile(file){
    return image;
  }catch(error){URL.revokeObjectURL(url);throw error}
 }
+async function compressImageForOcr(source){
+ const width=source.width||source.naturalWidth,height=source.height||source.naturalHeight;
+ const maxSide=1800,scale=Math.min(1,maxSide/Math.max(width,height));
+ const canvas=document.createElement('canvas');
+ canvas.width=Math.max(1,Math.round(width*scale));
+ canvas.height=Math.max(1,Math.round(height*scale));
+ const ctx=canvas.getContext('2d');
+ if(!ctx)throw new Error('تعذر تجهيز الصورة للقراءة.');
+ ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+ ctx.drawImage(source,0,0,canvas.width,canvas.height);
+ let quality=0.78,blob=null;
+ while(quality>=0.5){
+  blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',quality));
+  if(!blob)throw new Error('تعذر ضغط الصورة قبل القراءة.');
+  if(blob.size<=2*1024*1024)break;
+  quality=Math.round((quality-0.08)*100)/100;
+ }
+ if(blob.size>2*1024*1024){
+  const smaller=document.createElement('canvas');
+  const factor=1500/Math.max(canvas.width,canvas.height);
+  smaller.width=Math.max(1,Math.round(canvas.width*factor));
+  smaller.height=Math.max(1,Math.round(canvas.height*factor));
+  smaller.getContext('2d').drawImage(canvas,0,0,smaller.width,smaller.height);
+  blob=await new Promise(resolve=>smaller.toBlob(resolve,'image/jpeg',0.55));
+  if(!blob)throw new Error('تعذر ضغط الصورة قبل القراءة.');
+ }
+ return await loadImageFile(blob);
+}
 async function scan(input){
  const f=input.files&&input.files[0];if(!f)return;
- let img=null;
+ let original=null,img=null;
  try{
   if(!f.type.startsWith('image/')&&!/\.(jpe?g|png|webp|gif|bmp|heic|heif)$/i.test(f.name))
     throw new Error('الملف المختار ليس صورة مدعومة.');
@@ -203,26 +231,32 @@ async function scan(input){
   if(typeof Tesseract==='undefined')
     throw new Error('مكتبة القراءة لم تُحمّل. افتح التطبيق مع الإنترنت ثم أعد المحاولة.');
   $('scanStatus').textContent='جارٍ فتح الصورة المختارة…';
-  img=await loadImageFile(f);
-  const width=img.width||img.naturalWidth,height=img.height||img.naturalHeight;
+  original=await loadImageFile(f);
+  const width=original.width||original.naturalWidth,height=original.height||original.naturalHeight;
   if(!width||!height)throw new Error('تم اختيار الملف لكن أبعاده غير قابلة للقراءة.');
+  $('scanStatus').textContent='جارٍ تصغير الصورة وضغطها قبل القراءة…';
+  img=await compressImageForOcr(original);
   const pv=$('preview');
-  const previewScale=Math.min(1,1400/width);
   const previewCanvas=document.createElement('canvas');
-  previewCanvas.width=Math.max(1,Math.round(width*previewScale));
-  previewCanvas.height=Math.max(1,Math.round(height*previewScale));
-  previewCanvas.getContext('2d').drawImage(img,0,0,previewCanvas.width,previewCanvas.height);
-  pv.src=previewCanvas.toDataURL('image/jpeg',0.86);
+  previewCanvas.width=img.width||img.naturalWidth;
+  previewCanvas.height=img.height||img.naturalHeight;
+  previewCanvas.getContext('2d').drawImage(img,0,0);
+  pv.src=previewCanvas.toDataURL('image/jpeg',0.78);
   pv.style.display='block';
-  $('scanStatus').textContent='✅ فُتحت الصورة وظهرت المعاينة. جارٍ بدء قراءة الأرقام…';
+  $('scanStatus').textContent='✅ تم ضغط الصورة. جارٍ تنفيذ القراءة الأولى…';
   let found=[],allText='';
-  for(const [crop,scale] of [[false,1],[true,1.4]]){
-    const text=await ocrVariant(img,crop,scale);allText+='\n'+text;
-    found=[...new Set([...found,...parseSerials(text)])];
-    $('scanStatus').textContent='الصورة مفتوحة؛ قرأت حتى الآن '+found.length+' رقم… جارٍ إكمال القراءة';
-  }
+  let text=await ocrVariant(img,false,1);
+  allText=text;
+  found=parseSerials(text);
   if(!found.length){
-    $('scanStatus').textContent='الصورة فُتحت بنجاح، لكن لم أجد أرقاماً تسلسلية واضحة. قرّب الكاميرا واجعل الرقم كاملاً وظاهراً.';
+    $('scanStatus').textContent='لم تظهر أرقام في القراءة الأولى؛ أجرب قراءة احتياطية واحدة…';
+    text=await ocrVariant(img,true,1.4);
+    allText+='\n'+text;
+    found=parseSerials(text);
+  }
+  found=[...new Set(found)];
+  if(!found.length){
+    $('scanStatus').textContent='الصورة فُتحت وضُغطت، لكن لم أجد أرقاماً واضحة. قرّب الصورة واجعل الرقم كاملاً وظاهراً.';
     return;
   }
   const denom=detectDenom(allText)||$('defaultDenom').value;
@@ -234,8 +268,10 @@ async function scan(input){
  }catch(e){
   $('scanStatus').textContent='⚠️ '+((e&&e.message)?e.message:'تعذّر فتح الصورة. جرّب JPG أو PNG.');
  }finally{
-  if(img&&img._jandaliObjectUrl)URL.revokeObjectURL(img._jandaliObjectUrl);
-  if(img&&typeof img.close==='function')img.close();
+  [original,img].forEach(image=>{
+   if(image&&image._jandaliObjectUrl)URL.revokeObjectURL(image._jandaliObjectUrl);
+   if(image&&typeof image.close==='function')image.close();
+  });
   input.value='';
  }
 }
