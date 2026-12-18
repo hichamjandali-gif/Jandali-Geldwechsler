@@ -1,1 +1,33 @@
-{"name":"جندالي","short_name":"جندالي","start_url":".","display":"standalone","background_color":"#f4f7f4","theme_color":"#166534","icons":[]}
+{
+  "id": "./",
+  "name": "جندالي لتبديل العملات",
+  "short_name": "جندالي",
+  "description": "تسجيل التحويلات المالية بالدولار واليورو وحفظ أرقام الأوراق النقدية.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f4f7f4",
+  "theme_color": "#0f3726",
+  "categories": [
+    "finance",
+    "utilities"
+  ],
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}
