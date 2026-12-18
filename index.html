@@ -203,13 +203,12 @@ async function scan(input){
   const width=img.width||img.naturalWidth,height=img.height||img.naturalHeight;
   if(!width||!height)throw new Error('تم اختيار الملف لكن أبعاده غير قابلة للقراءة.');
   const pv=$('preview');
-  if(img instanceof ImageBitmap){
-    const c=document.createElement('canvas');c.width=width;c.height=height;
-    c.getContext('2d').drawImage(img,0,0);
-    pv.src=c.toDataURL('image/jpeg',0.88);
-  }else{
-    pv.src=img._jandaliObjectUrl||URL.createObjectURL(f);
-  }
+  const previewScale=Math.min(1,1400/width);
+  const previewCanvas=document.createElement('canvas');
+  previewCanvas.width=Math.max(1,Math.round(width*previewScale));
+  previewCanvas.height=Math.max(1,Math.round(height*previewScale));
+  previewCanvas.getContext('2d').drawImage(img,0,0,previewCanvas.width,previewCanvas.height);
+  pv.src=previewCanvas.toDataURL('image/jpeg',0.86);
   pv.style.display='block';
   $('scanStatus').textContent='✅ فُتحت الصورة وظهرت المعاينة. جارٍ بدء قراءة الأرقام…';
   let found=[],allText='';
