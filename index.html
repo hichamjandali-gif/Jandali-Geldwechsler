@@ -3,6 +3,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>جندالي - سجل التحويلات وأرقام العملة</title>
 <link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<meta name="theme-color" content="#0f3726">
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.0/dist/tesseract.min.js"></script>
 <style>
 body{font-family:system-ui,Arial;background:#f4f7f4;margin:0;padding:16px;font-size:20px;color:#123}
@@ -114,46 +116,125 @@ function detectDenom(text){
  return Object.entries(count).sort((a,b)=>b[1]-a[1])[0][0]}
 async function ocrVariant(img,cropRight,scale){
  const sx=cropRight?img.width*0.35:0, sw=img.width-sx;
- let w=sw*scale,h=img.height*scale;
- const MAX=1400; if(w>MAX){h=h*MAX/w;w=MAX}
- const c=document.createElement('canvas');c.width=w;c.height=h;
- const x=c.getContext('2d');
- try{x.filter='grayscale(1) contrast(1.6)'}catch(e){}
- x.drawImage(img,sx,0,sw,img.height,0,0,w,h);
- const r=await Tesseract.recognize(c.toDataURL('image/jpeg',0.92),'eng',{
+ let w=Math.round(sw*scale),h=Math.round(img.height*scale);
+ const MAX=2200;
+ if(w>MAX){h=Math.round(h*MAX/w);w=MAX}
+ const c=document.createElement('canvas');c.width=Math.max(1,w);c.height=Math.max(1,h);
+ const x=c.getContext('2d',{willReadFrequently:true});
+ x.imageSmoothingEnabled=true;x.imageSmoothingQuality='high';
+ x.drawImage(img,sx,0,sw,img.height,0,0,c.width,c.height);
+ // Convert to grayscale and calculate an Otsu threshold, then create a clean
+ // high-contrast black/white image to reduce banknote artwork interference.
+ const frame=x.getImageData(0,0,c.width,c.height),pixels=frame.data;
+ const hist=new Uint32Array(256);let count=0,sum=0;
+ for(let i=0;i<pixels.length;i+=4){
+   const gray=Math.round(0.299*pixels[i]+0.587*pixels[i+1]+0.114*pixels[i+2]);
+   pixels[i]=pixels[i+1]=pixels[i+2]=gray;
+   hist[gray]++;count++;sum+=gray;
+ }
+ let sumB=0,wB=0,maxVariance=-1,threshold=150;
+ for(let t=0;t<256;t++){
+   wB+=hist[t];if(!wB)continue;
+   const wF=count-wB;if(!wF)break;
+   sumB+=t*hist[t];
+   const meanB=sumB/wB,meanF=(sum-sumB)/wF;
+   const variance=wB*wF*(meanB-meanF)*(meanB-meanF);
+   if(variance>maxVariance){maxVariance=variance;threshold=t}
+ }
+ for(let i=0;i<pixels.length;i+=4){
+   const value=pixels[i]>threshold?255:0;
+   pixels[i]=pixels[i+1]=pixels[i+2]=value;pixels[i+3]=255;
+ }
+ x.putImageData(frame,0,0);
+ const r=await Tesseract.recognize(c.toDataURL('image/png'),'eng',{
    workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.0/dist/worker.min.js',
    corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.0',
-   langPath:'https://tessdata.projectnaptha.com/4.0.0',tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'});
- return r.data.text}
-async function scan(input){const f=input.files[0];if(!f)return;
- if(typeof Tesseract==='undefined'){
-   $('scanStatus').textContent='⚠️ مكتبة القراءة ما تحمّلت. افتح التطبيق مرة وحدة والإنترنت شغّال، ثم جرّب.';return}
- $('scanStatus').textContent='جارٍ قراءة كل الأوراق بالصورة… أول مرة ممكن تاخد دقيقة';
- try{const img=await new Promise((res,rej)=>{
-    const url=URL.createObjectURL(f);const i=new Image();
-    i.onload=()=>res(i);
-    i.onerror=()=>{const r=new FileReader();
-      r.onload=()=>{const j=new Image();j.onload=()=>res(j);
-        j.onerror=()=>rej(new Error('ما قدرت أفتح الصورة، جرّب صورة ثانية'));j.src=r.result};
-      r.onerror=()=>rej(new Error('ما قدرت أقرأ ملف الصورة'));r.readAsDataURL(f)};
-    i.src=url});
-  img.width=img.naturalWidth||img.width;img.height=img.naturalHeight||img.height;
-  const pv=$('preview');pv.src=URL.createObjectURL(f);pv.style.display='block';
-  $('scanStatus').textContent='انفتحت الصورة وصغّرتها، هلق عم أقرأ الأرقام مثل المترجم…';
+   langPath:'https://tessdata.projectnaptha.com/4.0.0',
+   tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
+   tessedit_pageseg_mode:'6',
+   preserve_interword_spaces:'1'
+ });
+ return r.data.text
+}
+async function loadImageFile(file){
+ const isHeic=/image\/(heic|heif)/i.test(file.type)||/\.(heic|heif)$/i.test(file.name);
+ let source=file;
+ if(isHeic){
+   $('scanStatus').textContent='الصورة بصيغة HEIC؛ جارٍ تحويلها لصيغة مناسبة للقراءة…';
+   if(typeof window.heic2any!=='function'){
+     await new Promise((resolve,reject)=>{
+       const script=document.createElement('script');
+       script.src='https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js';
+       script.onload=resolve;script.onerror=()=>reject(new Error('تعذر تحميل محوّل صور HEIC. جرّب حفظ الصورة بصيغة JPG من الهاتف.'));
+       document.head.appendChild(script);
+     });
+   }
+   const converted=await window.heic2any({blob:file,toType:'image/jpeg',quality:0.88});
+   source=Array.isArray(converted)?converted[0]:converted;
+ }
+ if(!source||!source.size)throw new Error('ملف الصورة فارغ أو لم يمكن تحويله.');
+ if(typeof createImageBitmap==='function'){
+   try{return await createImageBitmap(source,{imageOrientation:'from-image'})}
+   catch(e){/* use browser Image fallback below */}
+ }
+ const url=URL.createObjectURL(source);
+ try{
+   const image=await new Promise((resolve,reject)=>{
+     const img=new Image();
+     img.onload=()=>resolve(img);
+     img.onerror=()=>reject(new Error('الهاتف أو المتصفح لم يستطع فك صيغة الصورة. جرّب JPG أو PNG.'));
+     img.src=url;
+   });
+   image._jandaliObjectUrl=url;
+   return image;
+ }catch(error){URL.revokeObjectURL(url);throw error}
+}
+async function scan(input){
+ const f=input.files&&input.files[0];if(!f)return;
+ let img=null;
+ try{
+  if(!f.type.startsWith('image/')&&!/\.(jpe?g|png|webp|gif|bmp|heic|heif)$/i.test(f.name))
+    throw new Error('الملف المختار ليس صورة مدعومة.');
+  if(f.size>25*1024*1024)throw new Error('حجم الصورة أكبر من 25 ميغابايت. اختر صورة أصغر.');
+  if(typeof Tesseract==='undefined')
+    throw new Error('مكتبة القراءة لم تُحمّل. افتح التطبيق مع الإنترنت ثم أعد المحاولة.');
+  $('scanStatus').textContent='جارٍ فتح الصورة المختارة…';
+  img=await loadImageFile(f);
+  const width=img.width||img.naturalWidth,height=img.height||img.naturalHeight;
+  if(!width||!height)throw new Error('تم اختيار الملف لكن أبعاده غير قابلة للقراءة.');
+  const pv=$('preview');
+  const previewScale=Math.min(1,1400/width);
+  const previewCanvas=document.createElement('canvas');
+  previewCanvas.width=Math.max(1,Math.round(width*previewScale));
+  previewCanvas.height=Math.max(1,Math.round(height*previewScale));
+  previewCanvas.getContext('2d').drawImage(img,0,0,previewCanvas.width,previewCanvas.height);
+  pv.src=previewCanvas.toDataURL('image/jpeg',0.86);
+  pv.style.display='block';
+  $('scanStatus').textContent='✅ فُتحت الصورة وظهرت المعاينة. جارٍ بدء قراءة الأرقام…';
   let found=[],allText='';
   for(const [crop,scale] of [[false,1],[true,1.4]]){
     const text=await ocrVariant(img,crop,scale);allText+='\n'+text;
     found=[...new Set([...found,...parseSerials(text)])];
-    $('scanStatus').textContent=`قرأت حتى الآن ${found.length} رقم… عم كمّل`;}
+    $('scanStatus').textContent='الصورة مفتوحة؛ قرأت حتى الآن '+found.length+' رقم… جارٍ إكمال القراءة';
+  }
   if(!found.length){
-    $('scanStatus').textContent='قرأت الصورة بس ما لقيت أرقام واضحة. صوّر من أقرب وخلي الرقم باين كامل. (شو قرأت: '+allText.replace(/\s+/g,' ').slice(0,200)+')';return}
+    $('scanStatus').textContent='الصورة فُتحت بنجاح، لكن لم أجد أرقاماً تسلسلية واضحة. قرّب الكاميرا واجعل الرقم كاملاً وظاهراً.';
+    return;
+  }
   const denom=detectDenom(allText)||$('defaultDenom').value;
   if(/EURO/.test(allText.toUpperCase()))$('currency').value='EUR';
   const dup=found.filter(s=>data.some(t=>t.bills.some(b=>b.serial===s)));
   $('bills').innerHTML='';found.forEach(s=>addBill(denom,s));
-  $('scanStatus').textContent=`✅ قرأت ${found.length} ورقة، قيمة كل وحدة ${denom}. راجع الأرقام قبل الحفظ.`+
-   (dup.length?` ⚠️ رقم مكرر من قبل: ${dup.join(', ')}`:'');
- }catch(e){$('scanStatus').textContent='⚠️ خطأ بالقراءة: '+((e&&e.message)?e.message:'ما قدرت أكمل القراءة')+' — جرّب والإنترنت شغّال.'}}
+  $('scanStatus').textContent='✅ فُتحت الصورة وقُرئت '+found.length+' أرقام. راجعها قبل الحفظ.'+
+    (dup.length?' ⚠️ أرقام موجودة سابقاً: '+dup.join(', '):'');
+ }catch(e){
+  $('scanStatus').textContent='⚠️ '+((e&&e.message)?e.message:'تعذّر فتح الصورة. جرّب JPG أو PNG.');
+ }finally{
+  if(img&&img._jandaliObjectUrl)URL.revokeObjectURL(img._jandaliObjectUrl);
+  if(img&&typeof img.close==='function')img.close();
+  input.value='';
+ }
+}
 
 function save(e){e.preventDefault();const t={id:editId||Date.now(),
  direction:$('direction').value,person:$('person').value.trim()||'بدون اسم بعد',

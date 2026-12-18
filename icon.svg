@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<rect width="512" height="512" rx="112" fill="#0f3726"/>
+<rect x="34" y="34" width="444" height="444" rx="92" fill="none" stroke="#d3aa4b" stroke-width="12"/>
+<circle cx="256" cy="244" r="158" fill="#194f35" stroke="#d3aa4b" stroke-width="10"/>
+<text x="256" y="335" text-anchor="middle" font-family="Arial,sans-serif" font-size="290" font-weight="700" fill="#eecd7f">J</text>
+<text x="355" y="410" text-anchor="middle" font-family="Arial,sans-serif" font-size="54" font-weight="700" fill="#f5e0ae">$ €</text>
+</svg>
