@@ -99,7 +99,7 @@ function fixSerial(tok){
  tok=String(tok||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
  if(tok.length!==12||! /^[A-Z]{2}/.test(tok))return null;
  const digits=tok.slice(2).replace(/[OIS]/g,c=>({O:'0',I:'1',S:'5'}[c]));
- return /^[A-Z]{2}\\d{10}$/.test(tok.slice(0,2)+digits)?tok.slice(0,2)+digits:null;
+ return /^[A-Z]{2}\d{10}$/.test(tok.slice(0,2)+digits)?tok.slice(0,2)+digits:null;
 }
 function serialDistance(a,b){
  let d=0;for(let i=0;i<12;i++)if(a[i]!==b[i])d++;return d;
@@ -113,7 +113,7 @@ function dedupeSerials(candidates){
  return groups.map(group=>group.sort((a,b)=>b.count-a.count||a.serial.localeCompare(b.serial))[0].serial);
 }
 function parseSerials(text){
- const lines=String(text||'').toUpperCase().split(/\\r?\\n/);
+ const lines=String(text||'').toUpperCase().split(/\r?\n/);
  const counts=new Map();
  const add=raw=>{const serial=fixSerial(raw);if(serial)counts.set(serial,(counts.get(serial)||0)+1);};
  for(const line of lines){
