@@ -268,7 +268,7 @@ async function scan(input){
     $('scanStatus').textContent='الصورة فُتحت وضُغطت، لكن لم أجد أرقاماً واضحة. قرّب الصورة واجعل الرقم كاملاً وظاهراً.';
     return;
   }
-  const denom=detectDenom(allText)||$('defaultDenom').value;
+  const denom=$('defaultDenom').value;
   if(/EURO/.test(allText.toUpperCase()))$('currency').value='EUR';
   const dup=found.filter(s=>data.some(t=>t.bills.some(b=>b.serial===s)));
   $('bills').innerHTML='';found.forEach(s=>addBill(denom,s));
