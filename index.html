@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>جندالي - سجل التحويلات وأرقام العملة</title>
+<link rel="manifest" href="manifest.json">
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.0/dist/tesseract.min.js"></script>
+<style>
+body{font-family:system-ui,Arial;background:#f4f7f4;margin:0;padding:16px;font-size:20px;color:#123}
+h1{color:#14532d}button,input,select,textarea{font-size:20px;padding:14px;border-radius:14px;border:2px solid #b9cbb9;width:100%;box-sizing:border-box;margin:6px 0}
+button{background:#166534;color:#fff;font-weight:800;border:0;cursor:pointer}
+button.alt{background:#fff;color:#166534;border:2px solid #166534}
+.card{background:#fff;border-radius:18px;padding:16px;margin:12px 0;box-shadow:0 2px 8px #0001}
+.row{display:flex;gap:8px}.row>*{flex:1}.serial{direction:ltr;text-align:left;font-weight:800;letter-spacing:1px}
+.small{font-size:16px;color:#567}.hidden{display:none}
+</style></head><body>
+<h1>💵 جندالي</h1><p class="small">سجل التحويلات وأرقام العملة — صوّر الأوراق، والتطبيق يكتب الأرقام</p>
+<div id="stats" class="card"></div>
+<input id="search" placeholder="ابحث بالرقم التسلسلي أو اسم الشخص">
+<div class="row"><button class="alt" onclick="filter='all';render()">الكل</button>
+<button class="alt" onclick="filter='sent';render()">أرسلت لهم</button>
+<button class="alt" onclick="filter='received';render()">أرسلوا لي</button></div>
+<button onclick="showForm()">➕ تحويل جديد</button>
+
+<form id="form" class="card hidden" onsubmit="save(event)">
+<h2>تحويل جديد</h2>
+<label>اتجاه التحويل</label>
+<select id="direction"><option value="sent">أرسلت له — المال خرج مني</option>
+<option value="received">أرسل لي — المال وصلني</option></select>
+<label>اسم الشخص (يمكن كتابته لاحقاً)</label><input id="person" placeholder="اسم الشخص">
+<div class="row"><div><label>من</label><input id="fromPlace" value="لبنان"></div>
+<div><label>إلى</label><input id="toPlace" value="سوريا"></div></div>
+<label>التاريخ</label><input id="date" type="date">
+<label>العملة</label><select id="currency"><option value="USD">دولار $</option><option value="EUR">يورو €</option></select>
+
+<h3>📷 تصوير الأوراق</h3>
+<p class="small">رتّب الأوراق بجانب بعضها بحيث رقم كل ورقة باين كامل، ثم صوّر. التطبيق يقرأ الأرقام ويكتبها، وراجعها قبل الحفظ.</p>
+<div class="row">
+<label for="photoCam" style="background:#166534;color:#fff;font-weight:800;text-align:center;padding:14px;border-radius:14px">📷 صوّر هلق</label>
+<label for="photoAlbum" style="background:#fff;color:#166534;border:2px solid #166534;font-weight:800;text-align:center;padding:14px;border-radius:14px">🖼️ من الألبوم</label>
+</div>
+<input id="photoCam" type="file" accept="image/*" capture="environment" style="display:none" onchange="scan(this)">
+<input id="photoAlbum" type="file" accept="image/*" style="display:none" onchange="scan(this)">
+<img id="preview" style="max-width:100%;border-radius:14px;display:none;margin:8px 0">
+<div id="scanStatus" class="small"></div>
+<script>if(location.protocol==='file:'||location.protocol==='content:')
+document.addEventListener('DOMContentLoaded',()=>{const el=document.getElementById('scanStatus');
+if(el)el.textContent='⚠️ التطبيق مفتوح كملف، وقراءة الصور قد لا تعمل. افتحه من رابط https بعد رفعه على GitHub.'})</script>
+<label>قيمة كل ورقة بالصورة (إذا كلهم نفس الفئة)</label>
+<select id="defaultDenom"><option>100</option><option>50</option><option>20</option><option>10</option><option>5</option><option>200</option><option>1</option></select>
+
+<h3>الأوراق وأرقامها</h3><div id="bills"></div>
+<button type="button" class="alt" onclick="addBill()">إضافة ورقة يدوياً</button>
+<h3 id="total"></h3>
+<label>ملاحظات</label><textarea id="notes"></textarea>
+<button>حفظ التحويل</button>
+<button type="button" class="alt" onclick="form.classList.add('hidden')">إلغاء</button>
+</form>
+<div id="list"></div>
+
+<script>
+let filter='all', editId=null;
+let data=JSON.parse(localStorage.getItem('jandali_transfers')||'[]');
+const $=id=>document.getElementById(id);
+const sym=c=>c==='EUR'?'€':'$';
+const total=t=>t.bills.reduce((s,b)=>s+ +b.denom,0);
+function persist(){localStorage.setItem('jandali_transfers',JSON.stringify(data))}
+function showForm(t){$('form').classList.remove('hidden');editId=t?t.id:null;
+ $('direction').value=t?.direction||'sent';$('person').value=t?.person||'';
+ $('fromPlace').value=t?.fromPlace||'لبنان';$('toPlace').value=t?.toPlace||'سوريا';
+ $('date').value=t?.date||new Date().toISOString().slice(0,10);
+ $('currency').value=t?.currency||'USD';$('notes').value=t?.notes||'';
+ $('bills').innerHTML='';(t?.bills?.length?t.bills:[{}]).forEach(b=>addBill(b.denom,b.serial));
+ window.scrollTo(0,0)}
+function addBill(denom='',serial=''){const d=document.createElement('div');d.className='row bill';
+ d.innerHTML=`<input class="denom" type="number" placeholder="القيمة" value="${denom}" oninput="calc()">
+ <input class="serial" placeholder="الرقم التسلسلي" value="${serial}">
+ <button type="button" class="alt" style="flex:.4" onclick="this.parentElement.remove();calc()">حذف</button>`;
+ $('bills').appendChild(d);calc()}
+function readBills(){return[...document.querySelectorAll('.bill')].map(r=>({
+ denom:+r.querySelector('.denom').value||0,
+ serial:r.querySelector('.serial').value.trim().toUpperCase()})).filter(b=>b.denom||b.serial)}
+function calc(){const b=readBills();$('total').textContent=
+ `المجموع (${b.length} ورقة): ${sym($('currency').value)}${b.reduce((s,x)=>s+x.denom,0)}`}
+$('currency').onchange=calc;
+
+function fixSerial(tok){
+ // يصلح لخبطة OCR: أول حرفين حروف والباقي أرقام (يورو) أو آخر حرف (دولار)
+ const toLetter=c=>({'0':'O','8':'B','5':'S','1':'I','2':'Z','6':'G'}[c]||c);
+ const toDigit=c=>({'O':'0','Q':'0','D':'0','I':'1','L':'1','Z':'2','S':'5','B':'8','G':'6','A':'4'}[c]||c);
+ tok=tok.replace(/[^A-Z0-9]/g,'');
+ if(tok.length===12){ // يورو: حرفان + 10 أرقام
+   const a=toLetter(tok[0])+toLetter(tok[1]);
+   const n=[...tok.slice(2)].map(toDigit).join('');
+   if(/^[A-Z]{2}\d{10}$/.test(a+n))return a+n;}
+ if(tok.length===11){ // دولار: حرفان + 8 أرقام + حرف (أو يورو ناقص)
+   const a=toLetter(tok[0])+toLetter(tok[1]);
+   const n=[...tok.slice(2,10)].map(toDigit).join('');
+   const last=toLetter(tok[10]);
+   if(/^[A-Z]{2}\d{8}[A-Z]$/.test(a+n+last))return a+n+last;}
+ return null}
+function parseSerials(text){
+ const clean=text.toUpperCase().replace(/[^A-Z0-9\n ]/g,' ');
+ const out=new Set();
+ // كل كلمة طويلة مرشحة تكون رقماً تسلسلياً، مع إصلاح اللخبطة
+ for(const tok of clean.split(/\s+/)){
+   const f=fixSerial(tok); if(f)out.add(f);
+   // أحياناً يلتصق الرقم بكلمة قبله أو بعده: جرّب كل مقطع بطول 11 أو 12
+   for(let i=0;i+11<=tok.length;i++){const g=fixSerial(tok.slice(i,i+12))||fixSerial(tok.slice(i,i+11));if(g)out.add(g)}}
+ return[...out]}
+function detectDenom(text){
+ const m=text.match(/\b(200|100|50|20|10|5)\b/g);
+ if(!m)return null;
+ const count={};m.forEach(x=>count[x]=(count[x]||0)+1);
+ return Object.entries(count).sort((a,b)=>b[1]-a[1])[0][0]}
+async function ocrVariant(img,cropRight,scale){
+ const sx=cropRight?img.width*0.35:0, sw=img.width-sx;
+ let w=sw*scale,h=img.height*scale;
+ const MAX=1400; if(w>MAX){h=h*MAX/w;w=MAX}
+ const c=document.createElement('canvas');c.width=w;c.height=h;
+ const x=c.getContext('2d');
+ try{x.filter='grayscale(1) contrast(1.6)'}catch(e){}
+ x.drawImage(img,sx,0,sw,img.height,0,0,w,h);
+ const r=await Tesseract.recognize(c.toDataURL('image/jpeg',0.92),'eng',{
+   workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.0/dist/worker.min.js',
+   corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.0',
+   langPath:'https://tessdata.projectnaptha.com/4.0.0',tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'});
+ return r.data.text}
+async function scan(input){const f=input.files[0];if(!f)return;
+ if(typeof Tesseract==='undefined'){
+   $('scanStatus').textContent='⚠️ مكتبة القراءة ما تحمّلت. افتح التطبيق مرة وحدة والإنترنت شغّال، ثم جرّب.';return}
+ $('scanStatus').textContent='جارٍ قراءة كل الأوراق بالصورة… أول مرة ممكن تاخد دقيقة';
+ try{const img=await new Promise((res,rej)=>{
+    const url=URL.createObjectURL(f);const i=new Image();
+    i.onload=()=>res(i);
+    i.onerror=()=>{const r=new FileReader();
+      r.onload=()=>{const j=new Image();j.onload=()=>res(j);
+        j.onerror=()=>rej(new Error('ما قدرت أفتح الصورة، جرّب صورة ثانية'));j.src=r.result};
+      r.onerror=()=>rej(new Error('ما قدرت أقرأ ملف الصورة'));r.readAsDataURL(f)};
+    i.src=url});
+  img.width=img.naturalWidth||img.width;img.height=img.naturalHeight||img.height;
+  const pv=$('preview');pv.src=URL.createObjectURL(f);pv.style.display='block';
+  $('scanStatus').textContent='انفتحت الصورة وصغّرتها، هلق عم أقرأ الأرقام مثل المترجم…';
+  let found=[],allText='';
+  for(const [crop,scale] of [[false,1],[true,1.4]]){
+    const text=await ocrVariant(img,crop,scale);allText+='\n'+text;
+    found=[...new Set([...found,...parseSerials(text)])];
+    $('scanStatus').textContent=`قرأت حتى الآن ${found.length} رقم… عم كمّل`;}
+  if(!found.length){
+    $('scanStatus').textContent='قرأت الصورة بس ما لقيت أرقام واضحة. صوّر من أقرب وخلي الرقم باين كامل. (شو قرأت: '+allText.replace(/\s+/g,' ').slice(0,200)+')';return}
+  const denom=detectDenom(allText)||$('defaultDenom').value;
+  if(/EURO/.test(allText.toUpperCase()))$('currency').value='EUR';
+  const dup=found.filter(s=>data.some(t=>t.bills.some(b=>b.serial===s)));
+  $('bills').innerHTML='';found.forEach(s=>addBill(denom,s));
+  $('scanStatus').textContent=`✅ قرأت ${found.length} ورقة، قيمة كل وحدة ${denom}. راجع الأرقام قبل الحفظ.`+
+   (dup.length?` ⚠️ رقم مكرر من قبل: ${dup.join(', ')}`:'');
+ }catch(e){$('scanStatus').textContent='⚠️ خطأ بالقراءة: '+((e&&e.message)?e.message:'ما قدرت أكمل القراءة')+' — جرّب والإنترنت شغّال.'}}
+
+function save(e){e.preventDefault();const t={id:editId||Date.now(),
+ direction:$('direction').value,person:$('person').value.trim()||'بدون اسم بعد',
+ fromPlace:$('fromPlace').value,toPlace:$('toPlace').value,date:$('date').value,
+ currency:$('currency').value,notes:$('notes').value,bills:readBills()};
+ data=editId?data.map(x=>x.id===editId?t:x):[t,...data];persist();
+ $('form').classList.add('hidden');render()}
+function del(id){if(confirm('حذف هذا التحويل نهائياً؟')){data=data.filter(t=>t.id!==id);persist();render()}}
+function copySummary(id){const t=data.find(x=>x.id===id);
+ const txt=[`تحويل ${t.date}`,t.direction==='sent'?`أرسلت إلى: ${t.person}`:`أرسل لي: ${t.person}`,
+ `${t.fromPlace} ← ${t.toPlace}`,`المجموع: ${sym(t.currency)}${total(t)}`,
+ ...t.bills.map((b,i)=>`${i+1}) ${sym(t.currency)}${b.denom} : ${b.serial}`)].join('\n');
+ navigator.clipboard.writeText(txt);alert('تم نسخ الملخص، الصقه في واتساب')}
+function render(){const q=$('search').value.trim().toUpperCase();
+ const sent=data.filter(t=>t.direction==='sent'),rec=data.filter(t=>t.direction==='received');
+ const sum=(a,c)=>a.filter(t=>t.currency===c).reduce((s,t)=>s+total(t),0);
+ $('stats').innerHTML=`<b>أرسلت:</b> $${sum(sent,'USD')} + €${sum(sent,'EUR')}<br>
+ <b>وصلني:</b> $${sum(rec,'USD')} + €${sum(rec,'EUR')}<br>
+ <span class="small">${data.length} تحويل محفوظ على هذا الهاتف</span>`;
+ $('list').innerHTML=data.filter(t=>(filter==='all'||t.direction===filter)&&
+  (!q||t.person.toUpperCase().includes(q)||t.bills.some(b=>b.serial.includes(q))))
+  .map(t=>`<div class="card"><b>${t.direction==='sent'?'⬆️ أرسلت له':'⬇️ أرسل لي'}: ${t.person}</b><br>
+  ${t.date} · ${t.fromPlace} ← ${t.toPlace}<br>
+  <b>المجموع: ${sym(t.currency)}${total(t)}</b> (${t.bills.length} ورقة)
+  ${t.bills.map(b=>`<div class="serial">${sym(t.currency)}${b.denom} — ${b.serial}</div>`).join('')}
+  ${t.notes?`<div class="small">${t.notes}</div>`:''}
+  <div class="row"><button class="alt" onclick='showForm(${JSON.stringify(t)})'>تعديل الاسم والتاريخ</button>
+  <button class="alt" onclick="copySummary(${t.id})">نسخ الملخص</button>
+  <button class="alt" onclick="del(${t.id})">حذف</button></div></div>`).join('')
+  ||'<div class="card">لا يوجد تحويلات بعد. اضغط تحويل جديد وصوّر الأوراق.</div>'}
+$('search').oninput=render;render();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script></body></html>
