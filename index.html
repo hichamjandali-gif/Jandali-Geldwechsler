@@ -86,6 +86,7 @@ async function putTransferPhoto(id,blob){
  const db=await openPhotoDB();
  try{await new Promise((resolve,reject)=>{const tx=db.transaction(PHOTO_STORE,'readwrite');tx.objectStore(PHOTO_STORE).put({id:String(id),blob,type:blob.type||'image/jpeg',savedAt:new Date().toISOString()});tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error('أُلغي حفظ الصورة.'))})}
  finally{db.close()}
+ const oldUrl=photoObjectUrls.get(String(id));if(oldUrl)URL.revokeObjectURL(oldUrl);photoObjectUrls.delete(String(id));
 }
 async function getTransferPhoto(id){
  const db=await openPhotoDB();
@@ -142,12 +143,21 @@ function fixSerial(tok){
  return /^[A-Z]{2}\d{10}$/.test(tok.slice(0,2)+digits)?tok.slice(0,2)+digits:null;
 }
 function serialDistance(a,b){
- let d=0;for(let i=0;i<12;i++)if(a[i]!==b[i])d++;return d;
+ const row=Array.from({length:b.length+1},(_,i)=>i);
+ for(let i=1;i<=a.length;i++){
+  let diagonal=row[0];row[0]=i;
+  for(let j=1;j<=b.length;j++){
+   const above=row[j];
+   row[j]=Math.min(row[j]+1,row[j-1]+1,diagonal+(a[i-1]===b[j-1]?0:1));
+   diagonal=above;
+  }
+ }
+ return row[b.length];
 }
 function dedupeSerials(candidates){
  const groups=[];
  for(const candidate of candidates){
-  const group=groups.find(g=>g.some(x=>x.serial.slice(0,2)===candidate.serial.slice(0,2)&&serialDistance(x.serial,candidate.serial)<=1));
+  const group=groups.find(g=>g.some(x=>x.serial.slice(0,2)===candidate.serial.slice(0,2)&&serialDistance(x.serial,candidate.serial)<=2));
   if(group)group.push(candidate);else groups.push([candidate]);
  }
  return groups.map(group=>group.sort((a,b)=>b.count-a.count||a.serial.localeCompare(b.serial))[0].serial);
