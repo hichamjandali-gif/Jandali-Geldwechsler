@@ -287,7 +287,8 @@ async function scan(input){
   $('scanStatus').textContent='جارٍ تصغير الصورة وضغطها قبل القراءة…';
   const compressed=await compressImageForOcr(original);
   img=compressed.image;pendingPhotoBlob=compressed.blob;
-  $('savedPhotoPreview').style.display='none';\n  const pv=$('preview');
+  $('savedPhotoPreview').style.display='none';
+  const pv=$('preview');
   const previewCanvas=document.createElement('canvas');
   previewCanvas.width=img.width||img.naturalWidth;
   previewCanvas.height=img.height||img.naturalHeight;
