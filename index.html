@@ -17,7 +17,7 @@ button.alt{background:#fff;color:#166534;border:2px solid #166534}
 .bill .denom{flex:0 0 64px;width:64px;min-width:0;padding:10px 5px;text-align:center;font-size:16px}
 .bill .serial{flex:1 1 0;width:0;min-width:0;padding:10px 6px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:15px;font-weight:700;letter-spacing:0;white-space:nowrap;overflow:hidden;text-overflow:clip}
 .bill button{flex:0 0 48px;width:48px;min-width:0;padding:10px 4px;margin:6px 0;font-size:14px;white-space:nowrap}
-.small{font-size:16px;color:#567}.hidden{display:none}
+.small{font-size:16px;color:#567}.hidden{display:none}.transfer-photo{display:block;width:100%;max-height:320px;object-fit:contain;background:#eef3ee;border-radius:12px;margin:10px 0}
 </style></head><body>
 <h1>💵 جندالي</h1><p class="small">سجل التحويلات وأرقام العملة — صوّر الأوراق، والتطبيق يكتب الأرقام</p>
 <div id="stats" class="card"></div>
@@ -47,6 +47,7 @@ button.alt{background:#fff;color:#166534;border:2px solid #166534}
 <input id="photoCam" type="file" accept="image/*" capture="environment" style="display:none" onchange="scan(this)">
 <input id="photoAlbum" type="file" accept="image/*" style="display:none" onchange="scan(this)">
 <img id="preview" style="max-width:100%;border-radius:14px;display:none;margin:8px 0">
+<img id="savedPhotoPreview" class="transfer-photo" style="display:none" alt="الصورة المحفوظة لهذا التحويل">
 <div id="scanStatus" class="small"></div>
 <script>if(location.protocol==='file:'||location.protocol==='content:')
 document.addEventListener('DOMContentLoaded',()=>{const el=document.getElementById('scanStatus');
@@ -64,30 +65,70 @@ if(el)el.textContent='⚠️ التطبيق مفتوح كملف، وقراءة �
 <div id="list"></div>
 
 <script>
-let filter='all', editId=null;
+let filter='all', editId=null, pendingPhotoBlob=null;
 let data=JSON.parse(localStorage.getItem('jandali_transfers')||'[]');
+const photoObjectUrls=new Map();
 const $=id=>document.getElementById(id);
 const sym=c=>c==='EUR'?'€':'$';
 const total=t=>t.bills.reduce((s,b)=>s+ +b.denom,0);
 function persist(){localStorage.setItem('jandali_transfers',JSON.stringify(data))}
-function showForm(t){$('form').classList.remove('hidden');editId=t?t.id:null;
+const PHOTO_DB_NAME='jandali_transfer_photos',PHOTO_STORE='photos';
+function openPhotoDB(){
+ return new Promise((resolve,reject)=>{
+  if(!('indexedDB' in window)){reject(new Error('هذا المتصفح لا يدعم IndexedDB لحفظ الصور.'));return}
+  const request=indexedDB.open(PHOTO_DB_NAME,1);
+  request.onupgradeneeded=()=>{const db=request.result;if(!db.objectStoreNames.contains(PHOTO_STORE))db.createObjectStore(PHOTO_STORE,{keyPath:'id'})};
+  request.onsuccess=()=>resolve(request.result);
+  request.onerror=()=>reject(request.error||new Error('تعذر فتح مخزن الصور.'));
+ });
+}
+async function putTransferPhoto(id,blob){
+ const db=await openPhotoDB();
+ try{await new Promise((resolve,reject)=>{const tx=db.transaction(PHOTO_STORE,'readwrite');tx.objectStore(PHOTO_STORE).put({id:String(id),blob,type:blob.type||'image/jpeg',savedAt:new Date().toISOString()});tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error('أُلغي حفظ الصورة.'))})}
+ finally{db.close()}
+ const oldUrl=photoObjectUrls.get(String(id));if(oldUrl)URL.revokeObjectURL(oldUrl);photoObjectUrls.delete(String(id));
+}
+async function getTransferPhoto(id){
+ const db=await openPhotoDB();
+ try{return await new Promise((resolve,reject)=>{const req=db.transaction(PHOTO_STORE,'readonly').objectStore(PHOTO_STORE).get(String(id));req.onsuccess=()=>resolve(req.result||null);req.onerror=()=>reject(req.error)})}
+ finally{db.close()}
+}
+async function deleteTransferPhoto(id){
+ if(!id)return;const db=await openPhotoDB();
+ try{await new Promise((resolve,reject)=>{const tx=db.transaction(PHOTO_STORE,'readwrite');tx.objectStore(PHOTO_STORE).delete(String(id));tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)})}
+ finally{db.close()}
+ const url=photoObjectUrls.get(String(id));if(url)URL.revokeObjectURL(url);photoObjectUrls.delete(String(id));
+}
+async function loadPhotoInto(img,id){
+ try{
+  const key=String(id),cached=photoObjectUrls.get(key);
+  if(cached){img.src=cached;img.style.display='block';return}
+  const item=await getTransferPhoto(key);if(!item||!item.blob)return;
+  const url=URL.createObjectURL(item.blob);photoObjectUrls.set(key,url);img.src=url;img.style.display='block';
+ }catch(error){console.warn('Photo retrieval failed',error)}
+}
+async function loadTransferPhotos(){document.querySelectorAll('img[data-photo-id]').forEach(img=>loadPhotoInto(img,img.dataset.photoId))}
+function showForm(t){
+ pendingPhotoBlob=null;$('preview').style.display='none';$('savedPhotoPreview').style.display='none';
+ $('form').classList.remove('hidden');editId=t?t.id:null;
  $('direction').value=t?.direction||'sent';$('person').value=t?.person||'';
  $('fromPlace').value=t?.fromPlace||'لبنان';$('toPlace').value=t?.toPlace||'سوريا';
  $('date').value=t?.date||new Date().toISOString().slice(0,10);
  $('currency').value=t?.currency||'USD';$('notes').value=t?.notes||'';
  $('defaultDenom').value=String(t?.bills?.[0]?.denom||100);
  $('bills').innerHTML='';(t?.bills?.length?t.bills:[{}]).forEach(b=>addBill(b.denom,b.serial));
+ if(t?.photoId)loadPhotoInto($('savedPhotoPreview'),t.photoId);
  window.scrollTo(0,0)}
 function addBill(denom='',serial=''){const d=document.createElement('div');d.className='row bill';
- const selectedDenom=denom!==''&&denom!==null?denom:$('defaultDenom').value;
- d.innerHTML=`<input class="denom" type="number" min="1" step="1" placeholder="القيمة" value="${selectedDenom}" oninput="calc()">
+ const selectedDenom=$('defaultDenom').value;
+ d.innerHTML=`<input class="denom" type="number" min="1" step="1" placeholder="القيمة" value="${selectedDenom}" readonly>
  <input class="serial" placeholder="الرقم التسلسلي" value="${serial}">
  <button type="button" class="alt" style="flex:.4" onclick="this.parentElement.remove();calc()">حذف</button>`;
  $('bills').appendChild(d);calc()}
 function applySelectedDenom(){const value=Number($('defaultDenom').value);document.querySelectorAll('.bill .denom').forEach(input=>{input.value=value});calc()}
 $('defaultDenom').addEventListener('change',applySelectedDenom);
 function readBills(){return[...document.querySelectorAll('.bill')].map(r=>({
- denom:+r.querySelector('.denom').value||0,
+ denom:Number($('defaultDenom').value)||0,
  serial:r.querySelector('.serial').value.trim().toUpperCase()})).filter(b=>b.denom||b.serial)}
 function calc(){const b=readBills();$('total').textContent=
  `المجموع (${b.length} ورقة): ${sym($('currency').value)}${b.reduce((s,x)=>s+x.denom,0)}`}
@@ -102,12 +143,21 @@ function fixSerial(tok){
  return /^[A-Z]{2}\d{10}$/.test(tok.slice(0,2)+digits)?tok.slice(0,2)+digits:null;
 }
 function serialDistance(a,b){
- let d=0;for(let i=0;i<12;i++)if(a[i]!==b[i])d++;return d;
+ const row=Array.from({length:b.length+1},(_,i)=>i);
+ for(let i=1;i<=a.length;i++){
+  let diagonal=row[0];row[0]=i;
+  for(let j=1;j<=b.length;j++){
+   const above=row[j];
+   row[j]=Math.min(row[j]+1,row[j-1]+1,diagonal+(a[i-1]===b[j-1]?0:1));
+   diagonal=above;
+  }
+ }
+ return row[b.length];
 }
 function dedupeSerials(candidates){
  const groups=[];
  for(const candidate of candidates){
-  const group=groups.find(g=>g.some(x=>x.serial.slice(0,2)===candidate.serial.slice(0,2)&&serialDistance(x.serial,candidate.serial)<=1));
+  const group=groups.find(g=>g.some(x=>x.serial.slice(0,2)===candidate.serial.slice(0,2)&&serialDistance(x.serial,candidate.serial)<=2));
   if(group)group.push(candidate);else groups.push([candidate]);
  }
  return groups.map(group=>group.sort((a,b)=>b.count-a.count||a.serial.localeCompare(b.serial))[0].serial);
@@ -228,7 +278,8 @@ async function compressImageForOcr(source){
   blob=await new Promise(resolve=>smaller.toBlob(resolve,'image/jpeg',0.55));
   if(!blob)throw new Error('تعذر ضغط الصورة قبل القراءة.');
  }
- return await loadImageFile(blob);
+ const image=await loadImageFile(blob);
+ return {image,blob};
 }
 async function scan(input){
  const f=input.files&&input.files[0];if(!f)return;
@@ -244,7 +295,9 @@ async function scan(input){
   const width=original.width||original.naturalWidth,height=original.height||original.naturalHeight;
   if(!width||!height)throw new Error('تم اختيار الملف لكن أبعاده غير قابلة للقراءة.');
   $('scanStatus').textContent='جارٍ تصغير الصورة وضغطها قبل القراءة…';
-  img=await compressImageForOcr(original);
+  const compressed=await compressImageForOcr(original);
+  img=compressed.image;pendingPhotoBlob=compressed.blob;
+  $('savedPhotoPreview').style.display='none';
   const pv=$('preview');
   const previewCanvas=document.createElement('canvas');
   previewCanvas.width=img.width||img.naturalWidth;
@@ -269,7 +322,6 @@ async function scan(input){
     return;
   }
   const denom=$('defaultDenom').value;
-  if(/EURO/.test(allText.toUpperCase()))$('currency').value='EUR';
   const dup=found.filter(s=>data.some(t=>t.bills.some(b=>b.serial===s)));
   $('bills').innerHTML='';found.forEach(s=>addBill(denom,s));
   $('scanStatus').textContent='✅ فُتحت الصورة وقُرئت '+found.length+' أرقام. راجعها قبل الحفظ.'+
@@ -285,13 +337,29 @@ async function scan(input){
  }
 }
 
-function save(e){e.preventDefault();const t={id:editId||Date.now(),
- direction:$('direction').value,person:$('person').value.trim()||'بدون اسم بعد',
- fromPlace:$('fromPlace').value,toPlace:$('toPlace').value,date:$('date').value,
- currency:$('currency').value,notes:$('notes').value,bills:readBills()};
- data=editId?data.map(x=>x.id===editId?t:x):[t,...data];persist();
- $('form').classList.add('hidden');render()}
-function del(id){if(confirm('حذف هذا التحويل نهائياً؟')){data=data.filter(t=>t.id!==id);persist();render()}}
+async function save(e){
+ e.preventDefault();
+ const previous=editId?data.find(x=>x.id===editId):null;
+ const id=editId||Date.now();
+ const t={id,direction:$('direction').value,
+  person:$('person').value.trim()||'بدون اسم بعد',
+  fromPlace:$('fromPlace').value,toPlace:$('toPlace').value,date:$('date').value,
+  currency:$('currency').value,notes:$('notes').value,bills:readBills(),
+  createdAt:previous?.createdAt||new Date().toISOString(),
+  photoId:pendingPhotoBlob?String(id):(previous?.photoId||null)};
+ t.totalAmount=total(t);
+ try{
+  if(pendingPhotoBlob)await putTransferPhoto(t.photoId,pendingPhotoBlob);
+  data=editId?data.map(x=>x.id===editId?t:x):[t,...data];persist();
+  pendingPhotoBlob=null;$('form').classList.add('hidden');render();
+ }catch(error){alert('لم يُحفظ التحويل لأن الصورة لم تُحفظ بأمان: '+(error.message||error));}
+}
+async function del(id){
+ if(!confirm('حذف هذا التحويل نهائياً؟'))return;
+ const item=data.find(t=>t.id===id);
+ try{if(item?.photoId)await deleteTransferPhoto(item.photoId)}catch(error){alert('تعذر حذف الصورة من مساحة التخزين: '+(error.message||error));return}
+ data=data.filter(t=>t.id!==id);persist();render();
+}
 function copySummary(id){const t=data.find(x=>x.id===id);
  const txt=[`تحويل ${t.date}`,t.direction==='sent'?`أرسلت إلى: ${t.person}`:`أرسل لي: ${t.person}`,
  `${t.fromPlace} ← ${t.toPlace}`,`المجموع: ${sym(t.currency)}${total(t)}`,
@@ -307,13 +375,14 @@ function render(){const q=$('search').value.trim().toUpperCase();
   (!q||t.person.toUpperCase().includes(q)||t.bills.some(b=>b.serial.includes(q))))
   .map(t=>`<div class="card"><b>${t.direction==='sent'?'⬆️ أرسلت له':'⬇️ أرسل لي'}: ${t.person}</b><br>
   ${t.date} · ${t.fromPlace} ← ${t.toPlace}<br>
+  ${t.photoId?`<img class="transfer-photo" data-photo-id="${t.photoId}" alt="صورة أوراق التحويل">`:''}
   <b>المجموع: ${sym(t.currency)}${total(t)}</b> (${t.bills.length} ورقة)
   ${t.bills.map(b=>`<div class="serial">${sym(t.currency)}${b.denom} — ${b.serial}</div>`).join('')}
   ${t.notes?`<div class="small">${t.notes}</div>`:''}
   <div class="row"><button class="alt" onclick='showForm(${JSON.stringify(t)})'>تعديل الاسم والتاريخ</button>
   <button class="alt" onclick="copySummary(${t.id})">نسخ الملخص</button>
   <button class="alt" onclick="del(${t.id})">حذف</button></div></div>`).join('')
-  ||'<div class="card">لا يوجد تحويلات بعد. اضغط تحويل جديد وصوّر الأوراق.</div>'}
+  ||'<div class="card">لا يوجد تحويلات بعد. اضغط تحويل جديد وصوّر الأوراق.</div>';loadTransferPhotos()}
 $('search').oninput=render;render();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script></body></html>
