@@ -96,11 +96,14 @@ async function deleteTransferPhoto(id){
  if(!id)return;const db=await openPhotoDB();
  try{await new Promise((resolve,reject)=>{const tx=db.transaction(PHOTO_STORE,'readwrite');tx.objectStore(PHOTO_STORE).delete(String(id));tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)})}
  finally{db.close()}
+ const url=photoObjectUrls.get(String(id));if(url)URL.revokeObjectURL(url);photoObjectUrls.delete(String(id));
 }
 async function loadPhotoInto(img,id){
- try{const item=await getTransferPhoto(id);if(!item||!item.blob)return;
-  const old=photoObjectUrls.get(img);if(old)URL.revokeObjectURL(old);
-  const url=URL.createObjectURL(item.blob);photoObjectUrls.set(img,url);img.src=url;img.style.display='block';
+ try{
+  const key=String(id),cached=photoObjectUrls.get(key);
+  if(cached){img.src=cached;img.style.display='block';return}
+  const item=await getTransferPhoto(key);if(!item||!item.blob)return;
+  const url=URL.createObjectURL(item.blob);photoObjectUrls.set(key,url);img.src=url;img.style.display='block';
  }catch(error){console.warn('Photo retrieval failed',error)}
 }
 async function loadTransferPhotos(){document.querySelectorAll('img[data-photo-id]').forEach(img=>loadPhotoInto(img,img.dataset.photoId))}
@@ -284,7 +287,7 @@ async function scan(input){
   $('scanStatus').textContent='جارٍ تصغير الصورة وضغطها قبل القراءة…';
   const compressed=await compressImageForOcr(original);
   img=compressed.image;pendingPhotoBlob=compressed.blob;
-  const pv=$('preview');
+  $('savedPhotoPreview').style.display='none';\n  const pv=$('preview');
   const previewCanvas=document.createElement('canvas');
   previewCanvas.width=img.width||img.naturalWidth;
   previewCanvas.height=img.height||img.naturalHeight;
@@ -326,12 +329,13 @@ async function scan(input){
 async function save(e){
  e.preventDefault();
  const previous=editId?data.find(x=>x.id===editId):null;
- const t={id:editId||Date.now(),direction:$('direction').value,
+ const id=editId||Date.now();
+ const t={id,direction:$('direction').value,
   person:$('person').value.trim()||'بدون اسم بعد',
   fromPlace:$('fromPlace').value,toPlace:$('toPlace').value,date:$('date').value,
   currency:$('currency').value,notes:$('notes').value,bills:readBills(),
   createdAt:previous?.createdAt||new Date().toISOString(),
-  photoId:pendingPhotoBlob?String(editId||Date.now()):(previous?.photoId||null)};
+  photoId:pendingPhotoBlob?String(id):(previous?.photoId||null)};
  t.totalAmount=total(t);
  try{
   if(pendingPhotoBlob)await putTransferPhoto(t.photoId,pendingPhotoBlob);
